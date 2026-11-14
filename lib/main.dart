@@ -1,121 +1,255 @@
 import 'package:flutter/material.dart';
 
+import 'spotify_service.dart';
+
 void main() {
-  runApp(const MyApp());
+  runApp(const PersonalApp());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class PersonalApp extends StatelessWidget {
+  const PersonalApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
+      title: 'Personal App',
+      debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+        brightness: Brightness.dark,
+        colorSchemeSeed: const Color(0xFF1DB954),
+        useMaterial3: true,
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      home: const HomeScreen(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
+// 예시 데이터: 실제 매칭 기능이 아니라 화면 구성을 보여주기 위한 고정 값입니다.
+const List<Map<String, String>> sampleMatches = [
+  {'name': '예시 사용자 A', 'common': '공통 아티스트 5명', 'score': '82%'},
+  {'name': '예시 사용자 B', 'common': '공통 아티스트 3명', 'score': '67%'},
+  {'name': '예시 사용자 C', 'common': '공통 아티스트 2명', 'score': '54%'},
+];
 
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _HomeScreenState extends State<HomeScreen> {
+  final SpotifyService _spotify = SpotifyService();
 
-  void _incrementCounter() {
+  bool _loading = false;
+  String? _error;
+  Map<String, dynamic>? _me;
+  List<dynamic> _playlists = [];
+  List<dynamic> _artists = [];
+
+  Future<void> _login() async {
     setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+      _loading = true;
+      _error = null;
     });
+    try {
+      await _spotify.login();
+      final me = await _spotify.getMe();
+      final playlists = await _spotify.getPlaylists();
+      final artists = await _spotify.getTopArtists();
+      setState(() {
+        _me = me;
+        _playlists = playlists;
+        _artists = artists;
+      });
+    } catch (e) {
+      setState(() => _error = '로그인 또는 데이터 불러오기에 실패했어요: $e');
+    } finally {
+      setState(() => _loading = false);
+    }
+  }
+
+  void _logout() {
+    _spotify.logout();
+    setState(() {
+      _me = null;
+      _playlists = [];
+      _artists = [];
+      _error = null;
+    });
+  }
+
+  String? _imageUrl(dynamic item) {
+    final images = item['images'] as List<dynamic>?;
+    if (images == null || images.isEmpty) return null;
+    return images.first['url'] as String?;
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final loggedIn = _me != null;
+
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: const Text('🎧 Personal App'),
+        actions: [
+          if (loggedIn)
+            TextButton(onPressed: _logout, child: const Text('로그아웃')),
+        ],
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : loggedIn
+              ? _buildContent()
+              : _buildLogin(),
+    );
+  }
+
+  Widget _buildLogin() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
         child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+            const Text(
+              '취향이 비슷한 사람과 플레이리스트로 이야기해요',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18),
             ),
+            const SizedBox(height: 8),
+            const Text(
+              'Spotify로 로그인하면 내 플레이리스트와 자주 듣는 아티스트를 불러와요.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: _login,
+              child: const Text('Spotify로 로그인'),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+            ],
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+    );
+  }
+
+  Widget _buildContent() {
+    final profileImage = _imageUrl(_me);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          children: [
+            CircleAvatar(
+              radius: 28,
+              backgroundImage:
+                  profileImage != null ? NetworkImage(profileImage) : null,
+              child: profileImage == null ? const Icon(Icons.person) : null,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                '${_me!['display_name'] ?? '이름 없음'} 님, 안녕하세요',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        _sectionTitle('내 플레이리스트'),
+        _horizontalList(_playlists, '플레이리스트가 없어요.', isPlaylist: true),
+        _sectionTitle('내가 자주 듣는 아티스트'),
+        _horizontalList(_artists, '아직 충분히 들은 기록이 없어요.'),
+        _sectionTitle('취향이 비슷한 사람 (예시 데이터 · 실제 매칭 아님)'),
+        ...sampleMatches.map(
+          (m) => Card(
+            child: ListTile(
+              title: Text(m['name']!),
+              subtitle: Text(m['common']!),
+              trailing: Text(
+                m['score']!,
+                style: const TextStyle(
+                  color: Color(0xFF1DB954),
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionTitle(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 24, bottom: 8),
+      child: Text(
+        text,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  Widget _horizontalList(
+    List<dynamic> items,
+    String emptyMessage, {
+    bool isPlaylist = false,
+  }) {
+    if (items.isEmpty) return Text(emptyMessage);
+    return SizedBox(
+      height: 190,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (context, index) {
+          final item = items[index];
+          final url = _imageUrl(item);
+          String meta = '';
+          if (isPlaylist) {
+            final total = (item['items']?['total'] ?? item['tracks']?['total']);
+            if (total != null) meta = '$total곡';
+          } else {
+            final genres = item['genres'] as List<dynamic>?;
+            if (genres != null && genres.isNotEmpty) meta = '${genres.first}';
+          }
+          return SizedBox(
+            width: 130,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: url != null
+                      ? Image.network(url, width: 130, height: 130, fit: BoxFit.cover)
+                      : Container(
+                          width: 130,
+                          height: 130,
+                          color: Colors.grey.shade800,
+                          child: const Icon(Icons.music_note),
+                        ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  item['name'] ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                if (meta.isNotEmpty)
+                  Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
