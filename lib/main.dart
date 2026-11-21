@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
-
 import 'spotify_service.dart';
+import 'match_detail.dart';
+import 'matching.dart';
 
 void main() {
   runApp(const PersonalApp());
@@ -24,12 +25,6 @@ class PersonalApp extends StatelessWidget {
   }
 }
 
-// 예시 데이터: 실제 매칭 기능이 아니라 화면 구성을 보여주기 위한 고정 값입니다.
-const List<Map<String, String>> sampleMatches = [
-  {'name': '예시 사용자 A', 'common': '공통 아티스트 5명', 'score': '82%'},
-  {'name': '예시 사용자 B', 'common': '공통 아티스트 3명', 'score': '67%'},
-  {'name': '예시 사용자 C', 'common': '공통 아티스트 2명', 'score': '54%'},
-];
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -91,7 +86,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('🎧 Personal App'),
+        title: const Text('🎧 SpotiChat'),
         actions: [
           if (loggedIn)
             TextButton(onPressed: _logout, child: const Text('로그아웃')),
@@ -136,9 +131,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
-
   Widget _buildContent() {
     final profileImage = _imageUrl(_me);
+    final myNames =
+        _artists.map((a) => (a['name'] ?? '').toString()).toList();
+    final matches = computeMatches(myNames);
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -163,17 +161,27 @@ class _HomeScreenState extends State<HomeScreen> {
         _horizontalList(_playlists, '플레이리스트가 없어요.', isPlaylist: true),
         _sectionTitle('내가 자주 듣는 아티스트'),
         _horizontalList(_artists, '아직 충분히 들은 기록이 없어요.'),
-        _sectionTitle('취향이 비슷한 사람 (예시 데이터 · 실제 매칭 아님)'),
-        ...sampleMatches.map(
+        _sectionTitle('취향이 비슷한 사람 (예시 사용자 · 실제 사용자 아님)'),
+        ...matches.map(
           (m) => Card(
             child: ListTile(
-              title: Text(m['name']!),
-              subtitle: Text(m['common']!),
+              title: Text(m.user.name),
+              subtitle: Text(
+                m.common.isEmpty
+                    ? '공통 아티스트 없음'
+                    : '공통 아티스트 ${m.common.length}명: ${m.common.join(', ')}',
+              ),
               trailing: Text(
-                m['score']!,
+                '${(m.score * 100).round()}%',
                 style: const TextStyle(
                   color: Color(0xFF1DB954),
                   fontWeight: FontWeight.bold,
+                ),
+              ),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => MatchDetailScreen(match: m),
                 ),
               ),
             ),
