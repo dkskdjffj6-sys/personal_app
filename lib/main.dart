@@ -1,7 +1,10 @@
+// [🎯 Effective Dart] 적용: const 생성자, DTO 모델 바인딩, 컴포넌트 위젯 분리, null safety, dynamic 제거
 import 'package:flutter/material.dart';
-import 'spotify_service.dart';
+
 import 'match_detail.dart';
 import 'matching.dart';
+import 'spotify_models.dart';
+import 'spotify_service.dart';
 
 void main() {
   runApp(const PersonalApp());
@@ -13,7 +16,7 @@ class PersonalApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Personal App',
+      title: 'SpotiChat',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
@@ -24,7 +27,6 @@ class PersonalApp extends StatelessWidget {
     );
   }
 }
-
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -38,9 +40,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _loading = false;
   String? _error;
-  Map<String, dynamic>? _me;
-  List<dynamic> _playlists = [];
-  List<dynamic> _artists = [];
+  SpotifyUserProfile? _me;
+  List<SpotifyPlaylistSummary> _playlists = [];
+  List<SpotifyArtistSummary> _artists = [];
 
   Future<void> _login() async {
     setState(() {
@@ -52,15 +54,19 @@ class _HomeScreenState extends State<HomeScreen> {
       final me = await _spotify.getMe();
       final playlists = await _spotify.getPlaylists();
       final artists = await _spotify.getTopArtists();
+      if (!mounted) return;
       setState(() {
         _me = me;
         _playlists = playlists;
         _artists = artists;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _error = '로그인 또는 데이터 불러오기에 실패했어요: $e');
     } finally {
-      setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -74,12 +80,6 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  String? _imageUrl(dynamic item) {
-    final images = item['images'] as List<dynamic>?;
-    if (images == null || images.isEmpty) return null;
-    return images.first['url'] as String?;
-  }
-
   @override
   Widget build(BuildContext context) {
     final loggedIn = _me != null;
@@ -89,7 +89,10 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('🎧 SpotiChat'),
         actions: [
           if (loggedIn)
-            TextButton(onPressed: _logout, child: const Text('로그아웃')),
+            TextButton(
+              onPressed: _logout,
+              child: const Text('로그아웃'),
+            ),
         ],
       ),
       body: _loading
@@ -124,17 +127,20 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             if (_error != null) ...[
               const SizedBox(height: 16),
-              Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+              Text(
+                _error!,
+                style: const TextStyle(color: Colors.redAccent),
+              ),
             ],
           ],
         ),
       ),
     );
   }
+
   Widget _buildContent() {
-    final profileImage = _imageUrl(_me);
-    final myNames =
-        _artists.map((a) => (a['name'] ?? '').toString()).toList();
+    final user = _me!;
+    final myNames = _artists.map((a) => a.name).toList();
     final matches = computeMatches(myNames);
 
     return ListView(
@@ -144,23 +150,46 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             CircleAvatar(
               radius: 28,
-              backgroundImage:
-                  profileImage != null ? NetworkImage(profileImage) : null,
-              child: profileImage == null ? const Icon(Icons.person) : null,
+              backgroundImage: user.imageUrl != null
+                  ? NetworkImage(user.imageUrl!)
+                  : null,
+              child: user.imageUrl == null ? const Icon(Icons.person) : null,
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                '${_me!['display_name'] ?? '이름 없음'} 님, 안녕하세요',
+                '${user.displayName} 님, 안녕하세요',
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
             ),
           ],
         ),
         _sectionTitle('내 플레이리스트'),
-        _horizontalList(_playlists, '플레이리스트가 없어요.', isPlaylist: true),
+        _playlists.isEmpty
+            ? const Text('플레이리스트가 없어요.')
+            : SizedBox(
+                height: 190,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _playlists.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (context, index) =>
+                      _PlaylistCard(playlist: _playlists[index]),
+                ),
+              ),
         _sectionTitle('내가 자주 듣는 아티스트'),
-        _horizontalList(_artists, '아직 충분히 들은 기록이 없어요.'),
+        _artists.isEmpty
+            ? const Text('아직 충분히 들은 기록이 없어요.')
+            : SizedBox(
+                height: 190,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _artists.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (context, index) =>
+                      _ArtistCard(artist: _artists[index]),
+                ),
+              ),
         _sectionTitle('취향이 비슷한 사람 (예시 사용자 · 실제 사용자 아님)'),
         ...matches.map(
           (m) => Card(
@@ -200,65 +229,111 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+}
 
-  Widget _horizontalList(
-    List<dynamic> items,
-    String emptyMessage, {
-    bool isPlaylist = false,
-  }) {
-    if (items.isEmpty) return Text(emptyMessage);
+/// 플레이리스트 카드 위젯
+class _PlaylistCard extends StatelessWidget {
+  final SpotifyPlaylistSummary playlist;
+
+  const _PlaylistCard({required this.playlist});
+
+  @override
+  Widget build(BuildContext context) {
     return SizedBox(
-      height: 190,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: items.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 12),
-        itemBuilder: (context, index) {
-          final item = items[index];
-          final url = _imageUrl(item);
-          String meta = '';
-          if (isPlaylist) {
-            final total = (item['items']?['total'] ?? item['tracks']?['total']);
-            if (total != null) meta = '$total곡';
-          } else {
-            final genres = item['genres'] as List<dynamic>?;
-            if (genres != null && genres.isNotEmpty) meta = '${genres.first}';
-          }
-          return SizedBox(
-            width: 130,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: url != null
-                      ? Image.network(url, width: 130, height: 130, fit: BoxFit.cover)
-                      : Container(
-                          width: 130,
-                          height: 130,
-                          color: Colors.grey.shade800,
-                          child: const Icon(Icons.music_note),
-                        ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  item['name'] ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                if (meta.isNotEmpty)
-                  Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-              ],
-            ),
-          );
-        },
+      width: 130,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: playlist.imageUrl != null
+                ? Image.network(
+                    playlist.imageUrl!,
+                    width: 130,
+                    height: 130,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => _placeholder(),
+                  )
+                : _placeholder(),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            playlist.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          Text(
+            '${playlist.totalTracks}곡',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _placeholder() {
+    return Container(
+      width: 130,
+      height: 130,
+      color: Colors.grey.shade800,
+      child: const Icon(Icons.music_note),
+    );
+  }
+}
+
+/// 아티스트 카드 위젯
+class _ArtistCard extends StatelessWidget {
+  final SpotifyArtistSummary artist;
+
+  const _ArtistCard({required this.artist});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 130,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: artist.imageUrl != null
+                ? Image.network(
+                    artist.imageUrl!,
+                    width: 130,
+                    height: 130,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => _placeholder(),
+                  )
+                : _placeholder(),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            artist.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          if (artist.genres.isNotEmpty)
+            Text(
+              artist.genres.first,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _placeholder() {
+    return Container(
+      width: 130,
+      height: 130,
+      color: Colors.grey.shade800,
+      child: const Icon(Icons.person),
     );
   }
 }

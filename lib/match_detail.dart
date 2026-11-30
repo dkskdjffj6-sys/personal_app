@@ -30,7 +30,7 @@ class MatchDetailScreen extends StatelessWidget {
           _title('이 사용자가 자주 듣는 아티스트'),
           Text(match.user.artists.join(', ')),
           _title('이 사용자의 플레이리스트 (예시)'),
-                    ...match.user.playlists.map(
+          ...match.user.playlists.map(
             (p) => ListTile(
               leading: const Icon(Icons.queue_music),
               title: Text(p.name),
@@ -43,6 +43,7 @@ class MatchDetailScreen extends StatelessWidget {
                     playlist: p,
                     ownerName: match.user.name,
                     commonArtists: match.common,
+                    match: match,
                   ),
                 ),
               ),
