@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'matching.dart';
+import 'supabase_repository.dart';
 
-// true면 메시지를 보낸 뒤 "[예시 응답]" 표시가 붙은 고정 문구가 돌아옵니다.
+// true면 예시 사용자와의 대화에서 "[예시 응답]" 표시가 붙은 고정 문구가 돌아옵니다.
 // 실제 상대의 응답이 아닙니다. 끄려면 false로 바꾸세요.
 const bool showSampleReply = true;
 
@@ -22,8 +23,15 @@ class ChatMessage {
 
 class ChatScreen extends StatefulWidget {
   final MatchResult match;
+  final String? mySpotifyId;
+  final SupabaseRepository? repository;
 
-  const ChatScreen({super.key, required this.match});
+  const ChatScreen({
+    super.key,
+    required this.match,
+    this.mySpotifyId,
+    this.repository,
+  });
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -34,6 +42,30 @@ class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _scroll = ScrollController();
   final List<ChatMessage> _messages = [];
   Timer? _replyTimer;
+  String? _roomId;
+  Future<void>? _roomReady;
+
+  bool get _isRealtime =>
+      !widget.match.user.isSample &&
+      widget.mySpotifyId != null &&
+      widget.mySpotifyId!.isNotEmpty &&
+      (widget.match.user.id?.isNotEmpty ?? false) &&
+      widget.repository != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isRealtime) {
+      _roomId = SupabaseRepository.roomIdFor(
+        widget.mySpotifyId!,
+        widget.match.user.id!,
+      );
+      _roomReady = widget.repository!.ensureChatRoom(
+        widget.mySpotifyId!,
+        widget.match.user.id!,
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -54,9 +86,30 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  void _send() {
+  Future<void> _send() async {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
+
+    if (_isRealtime) {
+      _controller.clear();
+      try {
+        await _roomReady;
+        await widget.repository!.sendMessage(
+          roomId: _roomId!,
+          senderId: widget.mySpotifyId!,
+          text: text,
+        );
+        _scrollToEnd();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('메시지 전송에 실패했어요: $e')),
+          );
+      }
+      return;
+    }
 
     setState(() => _messages.add(ChatMessage(text: text, mine: true)));
     _controller.clear();
@@ -87,28 +140,36 @@ class _ChatScreenState extends State<ChatScreen> {
         : '${widget.match.common.first} 좋아하세요?';
 
     return Scaffold(
-      appBar: AppBar(title: Text('${widget.match.user.name}와 대화 (예시)')),
+      appBar: AppBar(
+        title: Text(
+          _isRealtime
+              ? '${widget.match.user.name}와 대화'
+              : '${widget.match.user.name}와 대화 (예시)',
+        ),
+      ),
       body: Column(
         children: [
           Container(
             width: double.infinity,
-            color: Colors.amber.withAlpha(40),
+            color: _isRealtime
+                ? const Color(0xFF1DB954).withAlpha(35)
+                : Colors.amber.withAlpha(40),
             padding: const EdgeInsets.all(8),
-            child: const Text(
-              '서버 연동 전: 메시지는 이 화면에만 표시되고 전송·저장되지 않아요. '
-              '상대는 예시 사용자예요.',
-              style: TextStyle(color: Colors.amber, fontSize: 12),
+            child: Text(
+              _isRealtime
+                  ? 'Supabase 실시간 채팅이 연결되었어요.'
+                  : '서버 연동 전: 메시지는 이 화면에만 표시되고 전송·저장되지 않아요. '
+                      '상대는 예시 사용자예요.',
+              style: TextStyle(
+                color: _isRealtime ? const Color(0xFF1DB954) : Colors.amber,
+                fontSize: 12,
+              ),
             ),
           ),
           Expanded(
-            child: _messages.isEmpty
-                ? _buildEmpty(starter)
-                : ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.all(12),
-                    itemCount: _messages.length,
-                    itemBuilder: (context, i) => _bubble(_messages[i]),
-                  ),
+            child: _isRealtime
+                ? _buildRealtimeBody(starter)
+                : _buildMessageList(_messages, starter),
           ),
           SafeArea(
             top: false,
@@ -139,6 +200,65 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildRealtimeBody(String? starter) {
+    return FutureBuilder<void>(
+      future: _roomReady,
+      builder: (context, roomSnap) {
+        if (roomSnap.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                '채팅방을 준비하지 못했어요: ${roomSnap.error}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.redAccent),
+              ),
+            ),
+          );
+        }
+        return StreamBuilder<List<RealtimeMessage>>(
+          stream: widget.repository!.watchMessages(_roomId!),
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    '메시지를 불러오지 못했어요: ${snap.error}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.redAccent),
+                  ),
+                ),
+              );
+            }
+            if (!snap.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final items = snap.data!
+                .map(
+                  (m) => ChatMessage(
+                    text: m.text,
+                    mine: m.senderId == widget.mySpotifyId,
+                  ),
+                )
+                .toList();
+            return _buildMessageList(items, starter);
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildMessageList(List<ChatMessage> messages, String? starter) {
+    if (messages.isEmpty) return _buildEmpty(starter);
+    return ListView.builder(
+      controller: _scroll,
+      padding: const EdgeInsets.all(12),
+      itemCount: messages.length,
+      itemBuilder: (context, i) => _bubble(messages[i]),
     );
   }
 

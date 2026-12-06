@@ -1,6 +1,6 @@
 # PRD — SpotiChat (취향 기반 음악 교류 앱)
 
-- 작성: 10주차 (최종 갱신 2026-11-21)
+- 작성: 10주차 (최종 갱신 2026-12-06)
 - 저장소: https://github.com/dkskdjffj6-sys/personal_app
 - 제출 커밋: [ ] (GitHub Commits에서 제출할 커밋을 열어 주소 붙여넣기)
 - 앱 표시 이름: SpotiChat (코드 패키지명과 저장소명은 `personal_app` 그대로 유지)
@@ -29,7 +29,7 @@ Spotify 계정으로 로그인해 내 플레이리스트와 자주 듣는 아티
 | 사실 | 이 앱의 첫 화면(로그인 화면)은 Android 에뮬레이터에서 실행된다. | 직접 실행 |
 | 가정 | A1: 사람들은 취향이 비슷한 사람과 대화하고 싶어 한다. | 설문·인터뷰 미실시 |
 | 가정 | A2: 플레이리스트와 자주 듣는 아티스트로 취향이 비슷한지 대략 판단할 수 있다. | 미확인 |
-| 미정 | 취향 유사도 계산 방식 | 정하지 않음 |
+| 미정 | 취향 유사도 계산 방식 | 예시 데이터 기준 아티스트 Jaccard 유사도(`lib/matching.dart`) 프로토타입 적용, 실제 서비스용 방식은 미정 |
 | 미정 | 다른 사용자 정보를 저장할 곳(서버/DB)과 채팅 방식 | 정하지 않음 |
 | 미정 | 개발 모드 앱은 등록한 사용자만 로그인할 수 있는데, 다른 사용자를 어떻게 참여시킬지 | 정하지 않음 |
 | 미정 | iOS 지원 여부 | Windows 개발 환경이라 현재 불가 |
@@ -50,9 +50,9 @@ Spotify 취향 데이터를 바탕으로, 취향이 비슷한 사람과 플레�
 | FR-3 | 로그인 후 내 프로필, 플레이리스트, 자주 듣는 아티스트 표시 | 이번 주 | 구현, 직접 실행 확인 (2026-11-21) |
 | FR-4 | 로그인 취소·실패나 빈 목록일 때 안내 문구 표시 | 이번 주 | 구현. 로그인 취소 시 안내는 직접 실행 확인, 빈 목록 화면은 미확인 |
 | FR-5 | 로그아웃 | 이번 주 | 구현, 직접 실행 [ ] (눌러 본 뒤 "확인" 또는 "미실행"으로 기록) |
-| FR-6 | "취향이 비슷한 사람" 목록 | 이번 주(화면 구성만) | 코드에 **고정된 예시 데이터**만 있음, 실제 매칭 아님 (화면에도 표시) |
-| FR-7 | 취향이 비슷한 사용자와 채팅 | 이후 | 미구현 |
-| FR-8 | 다른 사용자의 플레이리스트 열람 | 이후 | 미구현 |
+| FR-6 | "취향이 비슷한 사람" 목록 | 이번 주(Supabase 연동 준비) | Supabase 실제 사용자 우선 조회·매칭 및 3명 미만 시 예시 사용자(A~D) 병행 표시 구현 (`lib/matching.dart`, `lib/supabase_repository.dart`) |
+| FR-7 | 취향이 비슷한 사용자와 채팅 | 이후(Supabase 연동 준비) | 실제 사용자 선택 시 Supabase Realtime 1:1 채팅(`lib/chat_screen.dart`), 예시 사용자는 로컬 `[예시 응답]` 유지 |
+| FR-8 | 다른 사용자의 플레이리스트 열람 | 이후(Supabase 연동 준비) | 실제·예시 사용자 플레이리스트·트랙 열람, 여러 곡 선택 저장·확인 문구, 30초 미리듣기 UI 구현 (`lib/match_detail.dart`, `lib/playlist_detail.dart`, `lib/playlist_store.dart`, `lib/track_preview_bar.dart`) |
 
 ## 7. 첫 화면
 
@@ -80,7 +80,7 @@ Spotify 취향 데이터를 바탕으로, 취향이 비슷한 사람과 플레�
 | C3 | 프로필, 플레이리스트, 아티스트 표시 | 프로필 인사, 플레이리스트 2개(곡 수 표시), 아티스트 목록 표시 | 직접 실행 (스크린샷 [ ]) |
 | C4 | 취소 시 안내 문구 표시 | 로그인 중 Chrome 창을 닫으면 `User cancelled flow` 문구가 표시되고 앱은 꺼지지 않음 | 직접 실행 (스크린샷 [ ]) |
 | C5 | 로그아웃 후 첫 화면 복귀 | [ ] | [ ] |
-| C6 | 예시 데이터 표시 | 로그인 후 화면에 "예시 데이터 · 실제 매칭 아님" 문구와 고정 값 3개가 표시됨 | 직접 실행 |
+| C6 | 예시 데이터 표시 | 로그인 후 화면에 "예시 사용자 · 실제 사용자 아님" 문구와 예시 사용자 4명(유사도 %·공통 아티스트)이 표시됨 | 2026-11-21 고정 값 3개 화면은 직접 실행, 4명·유사도 반영 코드는 코드 분석 |
 
 ### 개발 중 발생한 문제와 조치 (사실 기록)
 
@@ -88,12 +88,12 @@ Spotify 취향 데이터를 바탕으로, 취향이 비슷한 사람과 플레�
 |---|---|---|
 | Redirect URI 미등록 | 인증 화면에 `redirect_uri: Not matching configuration` | 대시보드 Redirect URIs에 `com.example.tunemate://callback` 추가 후 Save |
 | 에뮬레이터 인터넷 불가 | Chrome `DNS_PROBE_FINISHED_BAD_CONFIG`, Wi-Fi "No internet access" | [ ] (실제로 한 조치를 적기) |
-| 동의 후 앱 복귀 실패 | `adb logcat`에서 `AppAuth: No stored state - unable to handle response` | `AndroidManifest.xml` 수정: [ ] (고친 내용을 그대로 적기). 수정 후 로그인이 성공함. 이 수정이 원인 해결이었는지는 단정하지 않음. |
+| 동의 후 앱 복귀 실패 | `adb logcat`에서 `AppAuth: No stored state - unable to handle response` | `AndroidManifest.xml` 수정: `MainActivity`에서 `android:taskAffinity=""` 제거(`34eb007` 커밋 반영). 수정 후 로그인이 성공함. 이 수정이 원인 해결이었는지는 단정하지 않음. |
 
 ### 기타 확인
 
-- Dart 정적 분석: VS Code Problems 패널에 오류 없음, 안내 2건(`unnecessary_underscores`, `deprecated_member_use`)이며 동작과 무관. 정적 검사이고 실행 검증이 아님.
-- 자동 테스트: `test/widget_test.dart`를 작성했으나 `flutter test`는 **실행하지 않음**.
+- Dart 정적 분석: 2026-12-06 `flutter analyze` 실행 결과 오류·경고 없음 (0 issues). 정적 검사이고 실행 검증이 아님.
+- 자동 테스트: 2026-12-06 `flutter test` 실행 결과 전체 14건 통과 (`test/widget_test.dart` 1건, `test/matching_test.dart` 4건, `test/playlist_store_test.dart` 1건, `test/screens_test.dart` 8건).
 - iOS: 확인하지 않음.
 - 다른 계정, 다른 기기, Premium이 아닌 계정에서의 동작은 확인하지 않음.
 
@@ -106,13 +106,20 @@ Spotify 취향 데이터를 바탕으로, 취향이 비슷한 사람과 플레�
 | 앱 표시 이름을 SpotiChat으로 변경 | 앱의 목적(Spotify + 채팅)이 이름에 드러나게 하기 위함 |
 | FR-2~FR-4 상태를 "구현만 함"에서 "직접 실행 확인"으로 갱신 | 2026-11-21 에뮬레이터에서 로그인과 목록 표시를 실제로 확인함 |
 | A3(Spotify API 조회 가능)를 가정에서 사실로 이동 | 위와 같은 직접 실행 결과 |
+| 예시 사용자 4명·Jaccard 유사도(`lib/matching.dart`) 및 상세·플레이리스트·로컬 채팅 UI 프로토타입(`lib/match_detail.dart`, `lib/playlist_detail.dart`, `lib/chat_screen.dart`) 반영 (`34eb007`) | 백엔드 연동 전 화면 흐름과 매칭 로직을 예시 데이터로 먼저 검증하기 위함 |
+| `flutter analyze`·`flutter test` 실행 결과 반영 및 `lib/main.dart` 린트 1건 정리 | 2026-11-29 정적 분석(0 issues) 및 위젯·유닛 테스트(8건) 통과 확인 |
+| `MaterialApp.title`·`AndroidManifest.xml` 앱 표시 이름을 `SpotiChat`으로 통일 | PRD의 앱 표시 이름 결정 사항을 실제 코드·매니페스트에 반영 |
+| `docs/backend-design.md` 작성 | FR-6~FR-8 실데이터 연동을 위한 DB·인증·코드 전환 설계 정리 |
+| 상대 플레이리스트에서 원하는 곡 여러 개 선택 저장·확인 문구 및 예시 곡 30초 미리듣기 UI 추가 (`lib/playlist_store.dart`, `lib/playlist_detail.dart`, `lib/track_preview_bar.dart`) | 유사 취향 사용자 플레이리스트 중 마음에 드는 곡을 여러 개 골라 저장하고 미리 들어볼 수 있도록 개선 (공유 현황 기능은 제외) |
+| `supabase_flutter` 패키지, SQL 스키마(`docs/supabase-schema.sql`), 연동 코드(`lib/supabase_config.dart`, `lib/supabase_repository.dart`) 추가 | Supabase 익명 로그인·실제 사용자 매칭(우선 정렬 + 예시 병행)·실시간 채팅 연동 준비 완료 (URL/Key 입력 전까지는 기존 예시 모드로 안전 동작) |
+| 플레이리스트 저장 시 기존 내 플레이리스트 선택·새 폴더 만들기 기능 추가 (`lib/playlist_store.dart`, `lib/playlist_detail.dart`, `lib/main.dart`) | 선택한 여러 곡을 내 Spotify 플레이리스트 또는 새로 만든 폴더에 구분 저장할 수 있도록 개선 |
+| 내 플레이리스트 수록곡 조회 및 자주 듣는 아티스트 대표곡 화면 추가 (`lib/spotify_detail_screens.dart`, `lib/spotify_service.dart`) | 홈 화면의 내 플레이리스트(`팝`, `JPOP` 등)와 아티스트 카드를 눌러 실제 수록곡·대표곡을 확인하고 미리듣기할 수 있도록 개선 |
 
 ## 11. 미완료·미실행 및 11주차 다음 작업
 
-- C5(로그아웃)와 빈 목록 화면을 직접 실행해 확인하고 기록한다.
-- `flutter test`를 실행해 결과를 기록한다.
+- C5(로그아웃), 빈 목록 화면, 그리고 `34eb007`에서 추가된 매칭·플레이리스트 상세·로컬 채팅 화면 전환을 에뮬레이터에서 직접 실행해 확인하고 기록한다.
+- 이 문서의 남은 `[ ]` 항목(제출 커밋 링크, 대상 사용자 구체화, 에뮬레이터 인터넷 조치, 스크린샷 기록)을 채운다.
 - 대시보드의 Premium 안내와 조회 성공이 어긋나는 이유를 확인한다. (개발 모드 정책, 계정 요금제 등)
-- 취향 유사도 계산 방식과 사용자 간 데이터 저장·채팅 방식을 정한다. (현재 "개발 모드는 등록된 사용자만 로그인 가능"이라는 제약 확인 필요)
-- 사용자 3~5명에게 문제 가정(A1)을 물어보고 결과를 기록한다.
-- FR-7(채팅), FR-8(다른 사용자의 플레이리스트 열람)을 설계한다.
+- 주변 사용자 3~5명에게 문제 가정(A1)을 물어보고 결과를 기록한다.
+- `docs/backend-design.md` 설계를 바탕으로 백엔드(Supabase 또는 Firebase)를 선택해 실제 사용자 매칭(FR-6)·채팅(FR-7)·플레이리스트 조회(FR-8)를 구현한다.
 - 위 사항을 확인하면 이 문서의 확인 기록과 FR 상태를 실제 결과로 고쳐 쓴다.
