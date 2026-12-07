@@ -13,16 +13,20 @@ class SamplePlaylist {
   const SamplePlaylist(this.name, this.tracks);
 }
 
-// 예시 사용자: 실제 사용자가 아니라 알고리즘과 화면 확인용 고정 데이터입니다.
+// 사용자: 실제 사용자(isSample: false) 또는 화면 확인용 예시 사용자(isSample: true)
 class SampleUser {
+  final String? id;
   final String name;
   final List<String> artists;
   final List<SamplePlaylist> playlists;
+  final bool isSample;
 
   const SampleUser({
+    this.id,
     required this.name,
     required this.artists,
     required this.playlists,
+    this.isSample = true,
   });
 }
 
@@ -117,11 +121,16 @@ class MatchResult {
 String _norm(String s) => s.trim().toLowerCase();
 
 // 유사도 = 공통 아티스트 수 / 두 사람 아티스트를 합친 수 (Jaccard 유사도)
-List<MatchResult> computeMatches(List<String> myArtists) {
+// 실제 사용자(isSample == false)를 예시 사용자보다 우선 정렬한다.
+List<MatchResult> computeMatches(
+  List<String> myArtists, {
+  List<SampleUser>? candidates,
+}) {
   final mine = myArtists.map(_norm).where((s) => s.isNotEmpty).toSet();
+  final source = candidates ?? sampleUsers;
   final results = <MatchResult>[];
 
-  for (final user in sampleUsers) {
+  for (final user in source) {
     final theirs = user.artists.map(_norm).toSet();
     final inter = mine.intersection(theirs);
     final union = mine.union(theirs);
@@ -130,6 +139,11 @@ List<MatchResult> computeMatches(List<String> myArtists) {
     results.add(MatchResult(user: user, common: common, score: score));
   }
 
-  results.sort((a, b) => b.score.compareTo(a.score));
+  results.sort((a, b) {
+    if (a.user.isSample != b.user.isSample) {
+      return a.user.isSample ? 1 : -1;
+    }
+    return b.score.compareTo(a.score);
+  });
   return results;
 }

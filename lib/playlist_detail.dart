@@ -1,277 +1,436 @@
-// [🎯 Effective Dart] 적용: const 생성자, /// 문서 주석, 컴포넌트 위젯 분리, 불변 데이터 전달, 타입 추론
 import 'package:flutter/material.dart';
 
-import 'chat_screen.dart';
 import 'matching.dart';
+import 'playlist_store.dart';
+import 'track_preview_bar.dart';
 
-/// 다른 사용자(또는 매칭 상대)의 플레이리스트 상세 화면.
-///
-/// 플레이리스트 수록곡 목록, 내 취향과의 공통 아티스트 통계 및
-/// 특정 트랙을 주제로 상대방과 바로 대화를 시작할 수 있는 액션을 제공합니다.
-class PlaylistDetailScreen extends StatelessWidget {
+class PlaylistDetailScreen extends StatefulWidget {
   final SamplePlaylist playlist;
   final String ownerName;
   final List<String> commonArtists;
-  final MatchResult? match;
+  final PlaylistStore? store;
+  final bool isSample;
 
   const PlaylistDetailScreen({
     super.key,
     required this.playlist,
     required this.ownerName,
     required this.commonArtists,
-    this.match,
+    this.store,
+    this.isSample = true,
   });
 
-  bool _isCommon(String artist) {
-    final target = artist.trim().toLowerCase();
-    return commonArtists.any((c) => c.trim().toLowerCase() == target);
+  @override
+  State<PlaylistDetailScreen> createState() => _PlaylistDetailScreenState();
+}
+
+class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
+  final Set<int> _selectedIndices = {};
+  final TrackPreviewController _preview = TrackPreviewController();
+  String? _lastSavedBanner;
+
+  @override
+  void dispose() {
+    _preview.dispose();
+    super.dispose();
   }
 
-  void _startChatWithTrack(BuildContext context, SampleTrack track) {
-    final currentMatch = match;
-    if (currentMatch == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('\'${track.title}\'을(를) 주제로 대화할 상대 정보가 없습니다.')),
-      );
+  bool _isCommon(String artist) {
+    final a = artist.trim().toLowerCase();
+    return widget.commonArtists.any((c) => c.trim().toLowerCase() == a);
+  }
+
+  void _toggleSelection(int index) {
+    setState(() {
+      if (_selectedIndices.contains(index)) {
+        _selectedIndices.remove(index);
+      } else {
+        _selectedIndices.add(index);
+      }
+    });
+  }
+
+  void _toggleSelectAll() {
+    final total = widget.playlist.tracks.length;
+    setState(() {
+      if (_selectedIndices.length == total && total > 0) {
+        _selectedIndices.clear();
+      } else {
+        _selectedIndices
+          ..clear()
+          ..addAll(List.generate(total, (i) => i));
+      }
+    });
+  }
+
+  void _saveToFolder({
+    required PlaylistStore targetStore,
+    required SavedFolder folder,
+    required List<SampleTrack> toSave,
+  }) {
+    final added = targetStore.saveTracksToFolder(
+      folderId: folder.id,
+      ownerName: widget.ownerName,
+      playlistName: widget.playlist.name,
+      tracks: toSave,
+    );
+
+    if (added.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text("'${folder.name}'에 선택한 곡이 이미 저장되어 있어요."),
+          ),
+        );
       return;
     }
 
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(match: currentMatch),
-      ),
-    );
+    final summary = added.length == 1
+        ? "'${added.first.title}'"
+        : "'${added.first.title}' 등 ${added.length}곡";
+
+    setState(() {
+      _selectedIndices.clear();
+      _lastSavedBanner =
+          "'${folder.name}'에 $summary이(가) 저장되었어요. 홈 화면의 \"내가 저장한 플레이리스트\"에서 확인할 수 있어요.";
+    });
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text("'${folder.name}'에 $summary을(를) 저장했어요."),
+        ),
+      );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final commonCount =
-        playlist.tracks.where((t) => _isCommon(t.artist)).length;
+  Future<void> _showCreateFolderDialog(
+    PlaylistStore targetStore,
+    List<SampleTrack> toSave,
+  ) async {
+    final createdName = await showDialog<String>(
+      context: context,
+      builder: (_) => const _CreateFolderDialog(),
+    );
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(playlist.name),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 16),
-            color: Colors.amber.withAlpha(35),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(
-              children: const [
-                Icon(Icons.info_outline, size: 16, color: Colors.amber),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '예시 플레이리스트입니다. 실제 연동 전 화면 확인용 고정 곡 데이터입니다.',
-                    style: TextStyle(color: Colors.amber, fontSize: 11),
+    if (createdName == null || createdName.isEmpty || !mounted) return;
+    final folder = targetStore.createFolder(createdName);
+    _saveToFolder(targetStore: targetStore, folder: folder, toSave: toSave);
+  }
+
+  Future<void> _openSaveDestinationSheet(PlaylistStore targetStore) async {
+    final tracks = widget.playlist.tracks;
+    final sorted = _selectedIndices.toList()..sort();
+    final toSave = sorted
+        .where((i) => i >= 0 && i < tracks.length)
+        .map((i) => tracks[i])
+        .toList();
+    if (toSave.isEmpty) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        final folders = targetStore.folders;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '선택한 ${toSave.length}곡을 어디에 저장할까요?',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    Navigator.pop(sheetContext);
+                    await _showCreateFolderDialog(targetStore, toSave);
+                  },
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                  label: const Text('새 플레이리스트 폴더 만들기'),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  '기존 내 플레이리스트에 추가',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (folders.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      '아직 선택할 플레이리스트가 없어요. 위 버튼으로 새 폴더를 만들어 보세요.',
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: folders.length,
+                      itemBuilder: (context, i) {
+                        final folder = folders[i];
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            folder.isSpotifyPlaylist
+                                ? Icons.queue_music
+                                : Icons.folder_outlined,
+                            color: const Color(0xFF1DB954),
+                          ),
+                          title: Text(folder.name),
+                          subtitle: Text(
+                            '${folder.isSpotifyPlaylist ? '내 Spotify 플레이리스트' : '내가 만든 폴더'} · ${folder.tracks.length}곡',
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _saveToFolder(
+                              targetStore: targetStore,
+                              folder: folder,
+                              toSave: toSave,
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
               ],
             ),
           ),
-          _PlaylistHeaderCard(
-            playlistName: playlist.name,
-            ownerName: ownerName,
-            totalTracks: playlist.tracks.length,
-            commonTracksCount: commonCount,
-          ),
-          const SizedBox(height: 16),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              '수록곡 목록',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-          ),
-          if (playlist.tracks.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 32),
-              child: Center(
-                child: Text(
-                  '수록된 곡이 없습니다.',
-                  style: TextStyle(color: Colors.grey),
-                ),
-              ),
-            )
-          else
-            ...List.generate(playlist.tracks.length, (index) {
-              final track = playlist.tracks[index];
-              final isCommon = _isCommon(track.artist);
-              return _PlaylistTrackTile(
-                index: index + 1,
-                track: track,
-                isCommon: isCommon,
-                onTap: () => _startChatWithTrack(context, track),
-              );
-            }),
-        ],
-      ),
+        );
+      },
     );
   }
-}
-
-/// 플레이리스트 상단 요약 정보 카드 위젯.
-class _PlaylistHeaderCard extends StatelessWidget {
-  final String playlistName;
-  final String ownerName;
-  final int totalTracks;
-  final int commonTracksCount;
-
-  const _PlaylistHeaderCard({
-    required this.playlistName,
-    required this.ownerName,
-    required this.totalTracks,
-    required this.commonTracksCount,
-  });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final activeStore = widget.store ?? PlaylistStore.instance;
+    final commonCount =
+        widget.playlist.tracks.where((t) => _isCommon(t.artist)).length;
 
-    return Card(
-      elevation: 0,
-      color: theme.colorScheme.surfaceContainerHighest.withAlpha(80),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withAlpha(40),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    Icons.queue_music_rounded,
-                    color: theme.colorScheme.primary,
-                    size: 28,
-                  ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([activeStore, _preview]),
+      builder: (context, _) {
+        final tracks = widget.playlist.tracks;
+        final allSelected =
+            tracks.isNotEmpty && _selectedIndices.length == tracks.length;
+
+        return Scaffold(
+          appBar: AppBar(title: Text(widget.playlist.name)),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text(
+                widget.isSample
+                    ? '예시 데이터입니다. 실제 사용자의 플레이리스트가 아니며 곡 제목도 가짜입니다.'
+                    : '실제 사용자의 Spotify 플레이리스트입니다. (미리듣기는 30초 UI 시뮬레이션)',
+                style: TextStyle(
+                  color: widget.isSample ? Colors.amber : const Color(0xFF1DB954),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              if (_lastSavedBanner != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1DB954).withAlpha(35),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFF1DB954)),
+                  ),
+                  child: Row(
                     children: [
-                      Text(
-                        playlistName,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      const Icon(
+                        Icons.check_circle,
+                        color: Color(0xFF1DB954),
+                        size: 20,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '생성자: $ownerName · 총 $totalTracks곡',
-                        style: const TextStyle(color: Colors.grey, fontSize: 13),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _lastSavedBanner!,
+                          style: const TextStyle(fontSize: 13),
+                        ),
                       ),
                     ],
                   ),
                 ),
               ],
-            ),
-            const Divider(height: 24),
-            Row(
-              children: [
-                Icon(
-                  Icons.favorite_rounded,
-                  size: 16,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '내 취향과 겹치는 아티스트의 곡: $commonTracksCount곡',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.primary,
+              const SizedBox(height: 16),
+              Text(
+                widget.playlist.name,
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${widget.ownerName} · ${tracks.length}곡 중 '
+                '내 아티스트와 겹치는 곡 $commonCount곡',
+                style: const TextStyle(color: Colors.grey),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '저장할 곡을 여러 개 선택하거나 재생 버튼으로 미리 들어보세요.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  ),
+                  if (tracks.isNotEmpty)
+                    TextButton(
+                      onPressed: _toggleSelectAll,
+                      child: Text(allSelected ? '선택 해제' : '전체 선택'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (tracks.isEmpty)
+                const Text('곡이 없어요.')
+              else
+                ...List.generate(tracks.length, (i) {
+                  final t = tracks[i];
+                  final common = _isCommon(t.artist);
+                  final isSaved = activeStore.isTrackSaved(
+                    widget.ownerName,
+                    widget.playlist.name,
+                    t,
+                  );
+                  final isSelected = _selectedIndices.contains(i);
+                  final isPlaying = _preview.isTrackPlaying(t);
+
+                  return ListTile(
+                    selected: isSelected,
+                    selectedTileColor: const Color(0xFF1DB954).withAlpha(30),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    leading: Icon(
+                      isSelected
+                          ? Icons.check_box
+                          : Icons.check_box_outline_blank,
+                      color: isSelected
+                          ? const Color(0xFF1DB954)
+                          : Colors.grey,
+                    ),
+                    title: Text(t.title),
+                    subtitle: Text(isSaved ? '${t.artist} · 저장됨' : t.artist),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (common)
+                          const Padding(
+                            padding: EdgeInsets.only(right: 4),
+                            child: Chip(
+                              label: Text('공통', style: TextStyle(fontSize: 12)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                        IconButton(
+                          tooltip: isPlaying ? '일시정지' : '예시 곡 듣기',
+                          icon: Icon(
+                            isPlaying
+                                ? Icons.pause_circle_filled
+                                : Icons.play_circle_outline,
+                            color: isPlaying ? const Color(0xFF1DB954) : null,
+                          ),
+                          onPressed: () => _preview.toggleTrack(t),
+                        ),
+                      ],
+                    ),
+                    onTap: () => _toggleSelection(i),
+                  );
+                }),
+            ],
+          ),
+          bottomNavigationBar: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TrackPreviewBar(controller: _preview),
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: _selectedIndices.isEmpty
+                        ? const OutlinedButton(
+                            onPressed: null,
+                            child: Text('저장할 곡을 선택해 주세요'),
+                          )
+                        : FilledButton.icon(
+                            onPressed: () =>
+                                _openSaveDestinationSheet(activeStore),
+                            icon: const Icon(Icons.playlist_add),
+                            label: Text(
+                              '선택한 곡 저장 (${_selectedIndices.length}곡)',
+                            ),
+                          ),
                   ),
                 ),
-              ],
-            ),
-          ],
-        ),
-      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
 
-/// 개별 수록곡 타일 위젯.
-class _PlaylistTrackTile extends StatelessWidget {
-  final int index;
-  final SampleTrack track;
-  final bool isCommon;
-  final VoidCallback onTap;
+class _CreateFolderDialog extends StatefulWidget {
+  const _CreateFolderDialog();
 
-  const _PlaylistTrackTile({
-    required this.index,
-    required this.track,
-    required this.isCommon,
-    required this.onTap,
-  });
+  @override
+  State<_CreateFolderDialog> createState() => _CreateFolderDialogState();
+}
+
+class _CreateFolderDialogState extends State<_CreateFolderDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty) return;
+    Navigator.pop(context, trimmed);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      elevation: 0,
-      color: Colors.transparent,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-        leading: SizedBox(
-          width: 28,
-          child: Text(
-            '$index',
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.grey,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+    return AlertDialog(
+      title: const Text('새 플레이리스트 폴더 만들기'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: const InputDecoration(
+          hintText: '예: 새벽 감성 모음',
+          border: OutlineInputBorder(),
         ),
-        title: Text(
-          track.title,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          track.artist,
-          style: const TextStyle(color: Colors.grey, fontSize: 12),
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isCommon) ...[
-              Chip(
-                avatar: const Icon(Icons.check, size: 14),
-                label: const Text('공통', style: TextStyle(fontSize: 11)),
-                backgroundColor: theme.colorScheme.primaryContainer,
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-              ),
-              const SizedBox(width: 6),
-            ],
-            IconButton(
-              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-              tooltip: '이 곡으로 대화하기',
-              onPressed: onTap,
-            ),
-          ],
-        ),
-        onTap: onTap,
+        onSubmitted: (_) => _submit(),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('취소'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('만들고 저장'),
+        ),
+      ],
     );
   }
 }

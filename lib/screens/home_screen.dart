@@ -38,9 +38,15 @@ class _HomeScreenState extends State<HomeScreen> {
       final artists = await _spotify.getTopArtists();
       if (!mounted) return;
       setState(() {
-        _me = me;
-        _playlists = playlists;
-        _artists = artists;
+        _me = SpotifyUserProfile.fromJson(me);
+        _playlists = playlists
+            .whereType<Map<String, dynamic>>()
+            .map(SpotifyPlaylistSummary.fromJson)
+            .toList();
+        _artists = artists
+            .whereType<Map<String, dynamic>>()
+            .map(SpotifyArtistSummary.fromJson)
+            .toList();
       });
     } catch (e) {
       if (!mounted) return;
@@ -71,17 +77,14 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('🎧 SpotiChat'),
         actions: [
           if (loggedIn)
-            TextButton(
-              onPressed: _logout,
-              child: const Text('로그아웃'),
-            ),
+            TextButton(onPressed: _logout, child: const Text('로그아웃')),
         ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : loggedIn
-              ? _buildContent()
-              : _buildLogin(),
+          ? _buildContent()
+          : _buildLogin(),
     );
   }
 
@@ -103,16 +106,10 @@ class _HomeScreenState extends State<HomeScreen> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
-            FilledButton(
-              onPressed: _login,
-              child: const Text('Spotify로 로그인'),
-            ),
+            FilledButton(onPressed: _login, child: const Text('Spotify로 로그인')),
             if (_error != null) ...[
               const SizedBox(height: 16),
-              Text(
-                _error!,
-                style: const TextStyle(color: Colors.redAccent),
-              ),
+              Text(_error!, style: const TextStyle(color: Colors.redAccent)),
             ],
           ],
         ),
@@ -141,7 +138,10 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: Text(
                 '${user.displayName} 님, 안녕하세요',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -191,9 +191,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (_) => MatchDetailScreen(match: m),
-                ),
+                MaterialPageRoute(builder: (_) => MatchDetailScreen(match: m)),
               ),
             ),
           ),
